@@ -10,6 +10,7 @@ using Foundatio.Caching;
 using Foundatio.Queues;
 using Foundatio.Serializer;
 using Foundatio.Tests.Queue;
+using Foundatio.Tests.Utility;
 using Microsoft.Extensions.Logging;
 using Xunit;
 
@@ -1226,7 +1227,7 @@ public class SQSQueueTests : QueueTestBase
 
     [Theory]
     [InlineData(10, false)]
-    [InlineData(9, true)]
+    [InlineData(10, true)]
     public async Task EnqueueAsync_WithActivityAttributeOverflow_DoesNotReserveDuplicateKeyAsync(int propertyCount, bool traceState)
     {
         // Arrange
@@ -1668,5 +1669,107 @@ public class SQSQueueTests : QueueTestBase
     {
         await base.CleanupQueueAsync(queue);
         await Task.Delay(TimeSpan.FromSeconds(2));
+    }
+
+    [Fact]
+    public override Task EnqueueAsync_WithActiveActivity_WritesTraceParentPropertyAsync()
+    {
+        return base.EnqueueAsync_WithActiveActivity_WritesTraceParentPropertyAsync();
+    }
+
+    [Fact]
+    public override Task EnqueueAsync_WithListener_CreatesProducerActivityAsync()
+    {
+        return base.EnqueueAsync_WithListener_CreatesProducerActivityAsync();
+    }
+
+    [Fact]
+    public override Task EnqueueAsync_WithActiveActivity_SetsCorrelationIdToTraceIdAsync()
+    {
+        return base.EnqueueAsync_WithActiveActivity_SetsCorrelationIdToTraceIdAsync();
+    }
+
+    [Fact]
+    public override Task DequeueAsync_WithTraceContext_RoundTripsTraceKeysAsync()
+    {
+        return base.DequeueAsync_WithTraceContext_RoundTripsTraceKeysAsync();
+    }
+
+    [Fact]
+    public override Task AbandonAsync_WithTraceContext_RetryKeepsTraceContextAsync()
+    {
+        return base.AbandonAsync_WithTraceContext_RetryKeepsTraceContextAsync();
+    }
+
+    [Fact]
+    public async Task EnqueueAsync_WithOneFreeAttribute_KeepsTraceParentAndDropsTheRestAsync()
+    {
+        // Arrange
+        using var collector = new ActivityCollector();
+        using var producer = collector.ProducerSource.StartActivity("Producer");
+        Assert.NotNull(producer);
+        producer.TraceStateString = "vendor=value";
+        producer.AddBaggage("key1", "value1");
+        var queue = GetNamedQueue(_queueName);
+        var options = new QueueEntryOptions();
+        for (int i = 0; i < 8; i++)
+            options.Properties.Add("property" + i, "value");
+
+        try
+        {
+            // Act
+            await queue.DeleteQueueAsync();
+            await queue.EnqueueAsync(new SimpleWorkItem { Data = "Hello" }, options);
+            var entry = await queue.DequeueAsync(TimeSpan.FromSeconds(10));
+
+            // Assert
+            Assert.NotNull(entry);
+            AssertTraceParent(FindProperty(entry.Properties, "traceparent"), producer.TraceId);
+            Assert.Null(FindProperty(entry.Properties, "tracestate"));
+            Assert.Null(FindProperty(entry.Properties, "baggage"));
+            Assert.Equal(8, entry.Properties.Count(p => p.Key.StartsWith("property", StringComparison.Ordinal)));
+            await entry.CompleteAsync();
+        }
+        finally
+        {
+            await CleanupQueueAsync(queue);
+        }
+    }
+
+    [Fact]
+    public async Task EnqueueAsync_AtAttributeLimit_DropsTraceAttributesWithoutThrowingAsync()
+    {
+        // Arrange
+        using var collector = new ActivityCollector();
+        using var producer = collector.ProducerSource.StartActivity("Producer");
+        Assert.NotNull(producer);
+        producer.TraceStateString = "vendor=value";
+        producer.AddBaggage("key1", "value1");
+        var queue = GetNamedQueue(_queueName);
+        var options = new QueueEntryOptions();
+        for (int i = 0; i < 9; i++)
+            options.Properties.Add("property" + i, "value");
+
+        try
+        {
+            // Act
+            await queue.DeleteQueueAsync();
+            string? id = await queue.EnqueueAsync(new SimpleWorkItem { Data = "Hello" }, options);
+            var entry = await queue.DequeueAsync(TimeSpan.FromSeconds(10));
+
+            // Assert
+            Assert.NotNull(id);
+            Assert.NotNull(entry);
+            Assert.Equal(producer.TraceId.ToHexString(), entry.CorrelationId);
+            Assert.Null(FindProperty(entry.Properties, "traceparent"));
+            Assert.Null(FindProperty(entry.Properties, "tracestate"));
+            Assert.Null(FindProperty(entry.Properties, "baggage"));
+            Assert.Equal(9, entry.Properties.Count);
+            await entry.CompleteAsync();
+        }
+        finally
+        {
+            await CleanupQueueAsync(queue);
+        }
     }
 }
