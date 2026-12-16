@@ -10,6 +10,7 @@ using Amazon.Runtime.Credentials;
 using Amazon.SQS;
 using Amazon.SQS.Model;
 using Foundatio.AsyncEx;
+using Foundatio.AWS.Utility;
 using Foundatio.Extensions;
 using Foundatio.Serializer;
 using Microsoft.Extensions.Logging;
@@ -144,14 +145,18 @@ public class SQSQueue<T> : QueueBase<T, SQSQueueOptions<T>> where T : class
         }
     }
 
+    protected override string MessagingSystem => "aws_sqs";
+
     protected override async Task<string?> EnqueueImplAsync(T data, QueueEntryOptions options)
     {
+        FitTraceAttributes(options);
         ValidateEntryOptions(options);
 
         if (!await OnEnqueuingAsync(data, options).AnyContext())
             return null;
 
         // Enqueuing handlers may change the options, so the options that are actually sent are validated again.
+        FitTraceAttributes(options);
         ValidateEntryOptions(options);
 
         var message = new SendMessageRequest
@@ -705,6 +710,12 @@ public class SQSQueue<T> : QueueBase<T, SQSQueueOptions<T>> where T : class
         }
     }
 
+    private void FitTraceAttributes(QueueEntryOptions options)
+    {
+        int reservedAttributeCount = CountMessageAttributes(options) - options.Properties.Count;
+        TraceAttributes.Fit(options.Properties, reservedAttributeCount, MaxMessageAttributes, _logger);
+    }
+
     /// <summary>
     /// Validates the options against SQS limits. The SQS emulators don't enforce these limits, and checking them here fails
     /// before <see cref="QueueBase{T,TOptions}.Enqueuing"/> handlers such as duplicate detection reserve state. It runs again
@@ -716,7 +727,7 @@ public class SQSQueue<T> : QueueBase<T, SQSQueueOptions<T>> where T : class
 
         int attributeCount = CountMessageAttributes(options);
         if (attributeCount > MaxMessageAttributes)
-            throw new QueueException($"SQS allows at most {MaxMessageAttributes} message attributes per message (including CorrelationId and TraceState), but {attributeCount} were provided.");
+            throw new QueueException($"SQS allows at most {MaxMessageAttributes} message attributes per message (including CorrelationId), but {attributeCount} were provided.");
 
         if (!_isFifo)
             return;

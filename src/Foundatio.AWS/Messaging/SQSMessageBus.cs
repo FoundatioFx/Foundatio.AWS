@@ -14,6 +14,7 @@ using Amazon.SimpleNotificationService.Model;
 using Amazon.SQS;
 using Amazon.SQS.Model;
 using Foundatio.AsyncEx;
+using Foundatio.AWS.Utility;
 using Foundatio.Extensions;
 using Foundatio.Serializer;
 using Microsoft.Extensions.Logging;
@@ -63,6 +64,8 @@ namespace Foundatio.Messaging;
 /// <seealso cref="SQSMessageBusOptionsBuilder"/>
 public class SQSMessageBus : MessageBusBase<SQSMessageBusOptions>
 {
+    private const int MaxMessageAttributes = 10;
+
     private readonly AsyncLock _lock = new();
     private readonly Lazy<AmazonSimpleNotificationServiceClient> _snsClient;
     private readonly Lazy<AmazonSQSClient> _sqsClient;
@@ -614,6 +617,8 @@ public class SQSMessageBus : MessageBusBase<SQSMessageBusOptions>
         return true;
     }
 
+    protected override string MessagingSystem => "aws_sns";
+
     protected override async Task PublishImplAsync(string messageType, object message, MessageOptions options, CancellationToken cancellationToken)
     {
         Type? clrMessageType = GetMappedMessageType(messageType);
@@ -632,6 +637,9 @@ public class SQSMessageBus : MessageBusBase<SQSMessageBusOptions>
         string topicArn = await GetOrCreateTopicArnAsync(topicName, cancellationToken).AnyContext();
 
         _logger.LogTrace("Publishing message: {MessageType} to topic {Topic}", messageType, topicName);
+
+        int reservedAttributeCount = 1 + (String.IsNullOrEmpty(options.CorrelationId) ? 0 : 1) + (String.IsNullOrEmpty(options.UniqueId) ? 0 : 1);
+        TraceAttributes.Fit(options.Properties, reservedAttributeCount, MaxMessageAttributes, _logger);
 
         string messageBody = _serializer.SerializeToString(message);
         var publishRequest = new PublishRequest
