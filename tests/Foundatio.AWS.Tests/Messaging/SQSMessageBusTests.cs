@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -787,6 +788,63 @@ public class SQSMessageBusTests : MessageBusTestBase
             Assert.Null(FindProperty(handled.Properties, "tracestate"));
             Assert.Null(FindProperty(handled.Properties, "baggage"));
             Assert.Equal(8, handled.Properties.Count);
+        }
+        finally
+        {
+            await CleanupMessageBusAsync(messageBus);
+        }
+    }
+
+    [Fact]
+    public async Task PublishAsync_WithPropertyReplacingCorrelationIdAtAttributeLimit_KeepsTraceParentAsync()
+    {
+        // Arrange
+        using var messageBus = GetMessageBus();
+        Assert.NotNull(messageBus);
+
+        try
+        {
+            using var collector = new ActivityCollector();
+            using var producer = collector.ProducerSource.StartActivity("Producer");
+            Assert.NotNull(producer);
+            var options = new MessageOptions { CorrelationId = "explicit", UniqueId = "unique" };
+            options.Properties.Add("CorrelationId", "explicit");
+            for (int i = 0; i < 6; i++)
+                options.Properties.Add("property" + i, "value");
+
+            // Act
+            var handled = await PublishAndHandleAsync(messageBus, options);
+
+            // Assert
+            Assert.Equal("explicit", handled.CorrelationId);
+            AssertTraceParent(FindProperty(handled.Properties, "traceparent"), producer.TraceId);
+            Assert.Equal(6, handled.Properties.Count(p => p.Key.StartsWith("property", StringComparison.Ordinal)));
+        }
+        finally
+        {
+            await CleanupMessageBusAsync(messageBus);
+        }
+    }
+
+    [Fact]
+    public async Task PublishAsync_WithListener_TagsProducerActivityWithSnsMessagingSystemAsync()
+    {
+        // Arrange
+        using var messageBus = GetMessageBus();
+        Assert.NotNull(messageBus);
+
+        try
+        {
+            using var collector = new ActivityCollector();
+            using var producer = collector.ProducerSource.StartActivity("Producer");
+            Assert.NotNull(producer);
+
+            // Act
+            await PublishAndHandleAsync(messageBus, new MessageOptions());
+            var publish = await collector.WaitForStoppedAsync(a => a.Kind is ActivityKind.Producer && a.TraceId == producer.TraceId);
+
+            // Assert
+            Assert.Equal("aws.sns", publish.GetTagItem("messaging.system.name"));
         }
         finally
         {

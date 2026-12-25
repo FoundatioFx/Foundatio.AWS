@@ -9,45 +9,40 @@ internal static class TraceAttributes
     private static readonly string[] _dropOrder = ["baggage", "tracestate", "traceparent"];
 
     /// <summary>
-    /// Removes trace context properties, least important first, until the message fits in the attribute limit.
-    /// SQS and SNS allow a fixed number of message attributes, and the caller's own properties keep priority over
+    /// Removes trace context attributes, least important first, from a message that is over the attribute limit.
+    /// SQS and SNS allow a fixed number of message attributes, and the caller's own attributes keep priority over
     /// trace context, which is best effort.
     /// </summary>
-    /// <param name="properties">The writable properties of the message being sent.</param>
-    /// <param name="reservedAttributeCount">The number of attributes sent in addition to the properties.</param>
-    /// <param name="limit">The maximum number of attributes per message.</param>
+    /// <param name="attributes">The writable attributes of the message being sent.</param>
+    /// <param name="excess">The number of attributes the message has over the limit.</param>
     /// <param name="logger">The logger for the debug message written when attributes are dropped.</param>
-    public static void Fit(IDictionary<string, string> properties, int reservedAttributeCount, int limit, ILogger logger)
+    /// <returns>The number of attributes removed, which is less than <paramref name="excess"/> when the message still doesn't fit.</returns>
+    public static int Trim<TValue>(IDictionary<string, TValue> attributes, int excess, ILogger logger)
     {
-        if (reservedAttributeCount + properties.Count <= limit)
-            return;
-
         int dropped = 0;
         foreach (string name in _dropOrder)
         {
-            if (reservedAttributeCount + properties.Count <= limit)
-                break;
-
-            if (Remove(properties, name))
+            while (dropped < excess && Remove(attributes, name))
                 dropped++;
         }
 
         if (dropped > 0)
-            logger.LogDebug("Dropped {DroppedCount} trace context attributes because the message has {Count} attributes and the limit is {Limit}", dropped, reservedAttributeCount + properties.Count, limit);
+            logger.LogDebug("Dropped {DroppedCount} trace context attributes because the message was {ExcessCount} over the attribute limit", dropped, excess);
+
+        return dropped;
     }
 
-    private static bool Remove(IDictionary<string, string> properties, string name)
+    /// <summary>
+    /// Attribute names are case-sensitive, so the map may hold the same trace context name in more than one casing.
+    /// </summary>
+    private static bool Remove<TValue>(IDictionary<string, TValue> attributes, string name)
     {
-        string? key = null;
-        foreach (string candidate in properties.Keys)
+        foreach (string key in attributes.Keys)
         {
-            if (String.Equals(candidate, name, StringComparison.OrdinalIgnoreCase))
-            {
-                key = candidate;
-                break;
-            }
+            if (String.Equals(key, name, StringComparison.OrdinalIgnoreCase))
+                return attributes.Remove(key);
         }
 
-        return key is not null && properties.Remove(key);
+        return false;
     }
 }

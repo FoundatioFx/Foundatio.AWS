@@ -145,18 +145,16 @@ public class SQSQueue<T> : QueueBase<T, SQSQueueOptions<T>> where T : class
         }
     }
 
-    protected override string MessagingSystem => "aws_sqs";
+    protected override string MessagingSystem => "aws.sqs";
 
     protected override async Task<string?> EnqueueImplAsync(T data, QueueEntryOptions options)
     {
-        FitTraceAttributes(options);
         ValidateEntryOptions(options);
 
         if (!await OnEnqueuingAsync(data, options).AnyContext())
             return null;
 
         // Enqueuing handlers may change the options, so the options that are actually sent are validated again.
-        FitTraceAttributes(options);
         ValidateEntryOptions(options);
 
         var message = new SendMessageRequest
@@ -710,22 +708,20 @@ public class SQSQueue<T> : QueueBase<T, SQSQueueOptions<T>> where T : class
         }
     }
 
-    private void FitTraceAttributes(QueueEntryOptions options)
-    {
-        int reservedAttributeCount = CountMessageAttributes(options) - options.Properties.Count;
-        TraceAttributes.Fit(options.Properties, reservedAttributeCount, MaxMessageAttributes, _logger);
-    }
-
     /// <summary>
     /// Validates the options against SQS limits. The SQS emulators don't enforce these limits, and checking them here fails
     /// before <see cref="QueueBase{T,TOptions}.Enqueuing"/> handlers such as duplicate detection reserve state. It runs again
-    /// after the handlers because they may change the options. The checks don't allocate.
+    /// after the handlers because they may change the options. Trace context is best effort, so a message over the
+    /// attribute limit loses trace context properties before it is rejected. The checks don't allocate for a message that fits.
     /// </summary>
     private void ValidateEntryOptions(QueueEntryOptions options)
     {
         ValidateSqsId(options.GroupId, nameof(QueueEntryOptions.GroupId));
 
         int attributeCount = CountMessageAttributes(options);
+        if (attributeCount > MaxMessageAttributes)
+            attributeCount -= TraceAttributes.Trim(options.Properties, attributeCount - MaxMessageAttributes, _logger);
+
         if (attributeCount > MaxMessageAttributes)
             throw new QueueException($"SQS allows at most {MaxMessageAttributes} message attributes per message (including CorrelationId), but {attributeCount} were provided.");
 

@@ -617,7 +617,7 @@ public class SQSMessageBus : MessageBusBase<SQSMessageBusOptions>
         return true;
     }
 
-    protected override string MessagingSystem => "aws_sns";
+    protected override string MessagingSystem => "aws.sns";
 
     protected override async Task PublishImplAsync(string messageType, object message, MessageOptions options, CancellationToken cancellationToken)
     {
@@ -637,9 +637,6 @@ public class SQSMessageBus : MessageBusBase<SQSMessageBusOptions>
         string topicArn = await GetOrCreateTopicArnAsync(topicName, cancellationToken).AnyContext();
 
         _logger.LogTrace("Publishing message: {MessageType} to topic {Topic}", messageType, topicName);
-
-        int reservedAttributeCount = 1 + (String.IsNullOrEmpty(options.CorrelationId) ? 0 : 1) + (String.IsNullOrEmpty(options.UniqueId) ? 0 : 1);
-        TraceAttributes.Fit(options.Properties, reservedAttributeCount, MaxMessageAttributes, _logger);
 
         string messageBody = _serializer.SerializeToString(message);
         var publishRequest = new PublishRequest
@@ -685,6 +682,10 @@ public class SQSMessageBus : MessageBusBase<SQSMessageBusOptions>
                 };
             }
         }
+
+        int excessAttributeCount = publishRequest.MessageAttributes.Count - MaxMessageAttributes;
+        if (excessAttributeCount > 0)
+            TraceAttributes.Trim(publishRequest.MessageAttributes, excessAttributeCount, _logger);
 
         await _resiliencePolicy.ExecuteAsync(async _ =>
         {

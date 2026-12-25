@@ -1225,19 +1225,17 @@ public class SQSQueueTests : QueueTestBase
         }
     }
 
-    [Theory]
-    [InlineData(10, false)]
-    [InlineData(10, true)]
-    public async Task EnqueueAsync_WithActivityAttributeOverflow_DoesNotReserveDuplicateKeyAsync(int propertyCount, bool traceState)
+    [Fact]
+    public async Task EnqueueAsync_WithActivityAttributeOverflow_DoesNotReserveDuplicateKeyAsync()
     {
         // Arrange
         using var activity = new Activity("enqueue").Start();
-        activity.TraceStateString = traceState ? "vendor=value" : null;
+        activity.TraceStateString = "vendor=value";
         using var cache = new InMemoryCacheClient();
         var queue = GetNamedQueue(_queueName);
         queue.AttachBehavior(new DuplicateDetectionQueueBehavior<SimpleWorkItem>(cache, Log));
         var options = new QueueEntryOptions();
-        for (int i = 0; i < propertyCount; i++)
+        for (int i = 0; i < 10; i++)
             options.Properties.Add("property" + i, "value");
 
         try
@@ -1766,6 +1764,66 @@ public class SQSQueueTests : QueueTestBase
             Assert.Null(FindProperty(entry.Properties, "baggage"));
             Assert.Equal(9, entry.Properties.Count);
             await entry.CompleteAsync();
+        }
+        finally
+        {
+            await CleanupQueueAsync(queue);
+        }
+    }
+
+    [Fact]
+    public async Task EnqueueAsync_WithBaggagePropertiesInBothCases_DropsBothBeforeTraceParentAsync()
+    {
+        // Arrange
+        using var collector = new ActivityCollector();
+        using var producer = collector.ProducerSource.StartActivity("Producer");
+        Assert.NotNull(producer);
+        var queue = GetNamedQueue(_queueName);
+        var options = new QueueEntryOptions
+        {
+            Properties = new Dictionary<string, string>(StringComparer.Ordinal) { ["baggage"] = "key1=value1", ["Baggage"] = "key2=value2" }
+        };
+        for (int i = 0; i < 8; i++)
+            options.Properties.Add("property" + i, "value");
+
+        try
+        {
+            // Act
+            await queue.DeleteQueueAsync();
+            await queue.EnqueueAsync(new SimpleWorkItem { Data = "Hello" }, options);
+            var entry = await queue.DequeueAsync(TimeSpan.FromSeconds(10));
+
+            // Assert
+            Assert.NotNull(entry);
+            AssertTraceParent(FindProperty(entry.Properties, "traceparent"), producer.TraceId);
+            Assert.DoesNotContain(entry.Properties, p => String.Equals(p.Key, "baggage", StringComparison.OrdinalIgnoreCase));
+            Assert.Equal(8, entry.Properties.Count(p => p.Key.StartsWith("property", StringComparison.Ordinal)));
+            await entry.CompleteAsync();
+        }
+        finally
+        {
+            await CleanupQueueAsync(queue);
+        }
+    }
+
+    [Fact]
+    public async Task EnqueueAsync_WithListener_TagsProducerActivityWithSqsMessagingSystemAsync()
+    {
+        // Arrange
+        using var collector = new ActivityCollector();
+        using var producer = collector.ProducerSource.StartActivity("Producer");
+        Assert.NotNull(producer);
+        var queue = GetNamedQueue(_queueName);
+
+        try
+        {
+            // Act
+            await queue.DeleteQueueAsync();
+            await queue.EnqueueAsync(new SimpleWorkItem { Data = "Hello" });
+            var enqueue = await collector.WaitForStoppedAsync(a => a.Kind is ActivityKind.Producer && a.TraceId == producer.TraceId);
+
+            // Assert
+            Assert.Equal("aws.sqs", enqueue.GetTagItem("messaging.system.name"));
         }
         finally
         {
