@@ -26,6 +26,8 @@ public class SQSQueueTests : QueueTestBase
         _assertStats = false;
     }
 
+    protected override string ExpectedMessagingSystem => "aws.sqs";
+
     protected override IQueue<SimpleWorkItem>? GetQueue(int retries = 1, TimeSpan? workItemTimeout = null,
         TimeSpan? retryDelay = null, int[]? retryMultipliers = null, int deadLetterMaxItems = 100,
         bool runQueueMaintenance = true, TimeProvider? timeProvider = null, ISerializer? serializer = null,
@@ -1682,9 +1684,15 @@ public class SQSQueueTests : QueueTestBase
     }
 
     [Fact]
-    public override Task EnqueueAsync_WithActiveActivity_SetsCorrelationIdToTraceIdAsync()
+    public override Task EnqueueAsync_WithActiveActivity_SetsCorrelationIdToTraceParentAsync()
     {
-        return base.EnqueueAsync_WithActiveActivity_SetsCorrelationIdToTraceIdAsync();
+        return base.EnqueueAsync_WithActiveActivity_SetsCorrelationIdToTraceParentAsync();
+    }
+
+    [Fact]
+    public override Task EnqueueAsync_WithUniqueId_TagsSingleMessageIdAsync()
+    {
+        return base.EnqueueAsync_WithUniqueId_TagsSingleMessageIdAsync();
     }
 
     [Fact]
@@ -1758,7 +1766,7 @@ public class SQSQueueTests : QueueTestBase
             // Assert
             Assert.NotNull(id);
             Assert.NotNull(entry);
-            Assert.Equal(producer.TraceId.ToHexString(), entry.CorrelationId);
+            AssertTraceParent(entry.CorrelationId, producer.TraceId);
             Assert.Null(FindProperty(entry.Properties, "traceparent"));
             Assert.Null(FindProperty(entry.Properties, "tracestate"));
             Assert.Null(FindProperty(entry.Properties, "baggage"));
@@ -1799,31 +1807,6 @@ public class SQSQueueTests : QueueTestBase
             Assert.DoesNotContain(entry.Properties, p => String.Equals(p.Key, "baggage", StringComparison.OrdinalIgnoreCase));
             Assert.Equal(8, entry.Properties.Count(p => p.Key.StartsWith("property", StringComparison.Ordinal)));
             await entry.CompleteAsync();
-        }
-        finally
-        {
-            await CleanupQueueAsync(queue);
-        }
-    }
-
-    [Fact]
-    public async Task EnqueueAsync_WithListener_TagsProducerActivityWithSqsMessagingSystemAsync()
-    {
-        // Arrange
-        using var collector = new ActivityCollector();
-        using var producer = collector.ProducerSource.StartActivity("Producer");
-        Assert.NotNull(producer);
-        var queue = GetNamedQueue(_queueName);
-
-        try
-        {
-            // Act
-            await queue.DeleteQueueAsync();
-            await queue.EnqueueAsync(new SimpleWorkItem { Data = "Hello" });
-            var enqueue = await collector.WaitForStoppedAsync(a => a.Kind is ActivityKind.Producer && a.TraceId == producer.TraceId);
-
-            // Assert
-            Assert.Equal("aws.sqs", enqueue.GetTagItem("messaging.system.name"));
         }
         finally
         {

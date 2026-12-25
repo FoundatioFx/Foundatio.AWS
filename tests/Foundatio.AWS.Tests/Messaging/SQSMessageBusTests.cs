@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Concurrent;
-using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -39,6 +38,8 @@ public class SQSMessageBusTests : MessageBusTestBase
         return _configuration.GetConnectionString("SQSMessageBus")
             ?? "serviceurl=http://localhost:4566;AccessKey=xxx;SecretKey=xxx";
     }
+
+    protected override string ExpectedMessagingSystem => "aws.sns";
 
     protected override IMessageBus? GetMessageBus(Func<SharedMessageBusOptions, SharedMessageBusOptions>? config = null)
     {
@@ -672,9 +673,9 @@ public class SQSMessageBusTests : MessageBusTestBase
     }
 
     [Fact]
-    public override Task PublishAsync_WithActiveActivity_SetsCorrelationIdToTraceIdAsync()
+    public override Task PublishAsync_WithActiveActivity_SetsCorrelationIdToTraceParentAsync()
     {
-        return base.PublishAsync_WithActiveActivity_SetsCorrelationIdToTraceIdAsync();
+        return base.PublishAsync_WithActiveActivity_SetsCorrelationIdToTraceParentAsync();
     }
 
     [Fact]
@@ -687,12 +688,6 @@ public class SQSMessageBusTests : MessageBusTestBase
     public override Task PublishAsync_WithCallerTraceParent_DoesNotOverwriteAsync()
     {
         return base.PublishAsync_WithCallerTraceParent_DoesNotOverwriteAsync();
-    }
-
-    [Fact]
-    public override Task PublishAsync_WithoutActivity_WritesNoTraceContextAsync()
-    {
-        return base.PublishAsync_WithoutActivity_WritesNoTraceContextAsync();
     }
 
     [Fact]
@@ -756,9 +751,15 @@ public class SQSMessageBusTests : MessageBusTestBase
     }
 
     [Fact]
-    public override Task SubscribeAsync_WithLinkOnlyMode_StartsNewTraceWithLinkAsync()
+    public override Task PublishAsync_WithReusedOptions_DoesNotChangeCallerOptionsAsync()
     {
-        return base.SubscribeAsync_WithLinkOnlyMode_StartsNewTraceWithLinkAsync();
+        return base.PublishAsync_WithReusedOptions_DoesNotChangeCallerOptionsAsync();
+    }
+
+    [Fact]
+    public override Task SubscribeAsync_WithHierarchicalCorrelationId_ContinuesTraceAsync()
+    {
+        return base.SubscribeAsync_WithHierarchicalCorrelationId_ContinuesTraceAsync();
     }
 
     [Fact]
@@ -783,7 +784,7 @@ public class SQSMessageBusTests : MessageBusTestBase
             var handled = await PublishAndHandleAsync(messageBus, options);
 
             // Assert
-            Assert.Equal(producer.TraceId.ToHexString(), handled.CorrelationId);
+            AssertTraceParent(handled.CorrelationId, producer.TraceId);
             Assert.Null(FindProperty(handled.Properties, "traceparent"));
             Assert.Null(FindProperty(handled.Properties, "tracestate"));
             Assert.Null(FindProperty(handled.Properties, "baggage"));
@@ -819,32 +820,6 @@ public class SQSMessageBusTests : MessageBusTestBase
             Assert.Equal("explicit", handled.CorrelationId);
             AssertTraceParent(FindProperty(handled.Properties, "traceparent"), producer.TraceId);
             Assert.Equal(6, handled.Properties.Count(p => p.Key.StartsWith("property", StringComparison.Ordinal)));
-        }
-        finally
-        {
-            await CleanupMessageBusAsync(messageBus);
-        }
-    }
-
-    [Fact]
-    public async Task PublishAsync_WithListener_TagsProducerActivityWithSnsMessagingSystemAsync()
-    {
-        // Arrange
-        using var messageBus = GetMessageBus();
-        Assert.NotNull(messageBus);
-
-        try
-        {
-            using var collector = new ActivityCollector();
-            using var producer = collector.ProducerSource.StartActivity("Producer");
-            Assert.NotNull(producer);
-
-            // Act
-            await PublishAndHandleAsync(messageBus, new MessageOptions());
-            var publish = await collector.WaitForStoppedAsync(a => a.Kind is ActivityKind.Producer && a.TraceId == producer.TraceId);
-
-            // Assert
-            Assert.Equal("aws.sns", publish.GetTagItem("messaging.system.name"));
         }
         finally
         {
