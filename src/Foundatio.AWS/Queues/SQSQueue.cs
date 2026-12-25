@@ -10,6 +10,7 @@ using Amazon.Runtime.Credentials;
 using Amazon.SQS;
 using Amazon.SQS.Model;
 using Foundatio.AsyncEx;
+using Foundatio.AWS.Utility;
 using Foundatio.Extensions;
 using Foundatio.Serializer;
 using Microsoft.Extensions.Logging;
@@ -143,6 +144,8 @@ public class SQSQueue<T> : QueueBase<T, SQSQueueOptions<T>> where T : class
             await CreateQueueAsync().AnyContext();
         }
     }
+
+    protected override string MessagingSystem => "aws.sqs";
 
     protected override async Task<string?> EnqueueImplAsync(T data, QueueEntryOptions options)
     {
@@ -708,7 +711,8 @@ public class SQSQueue<T> : QueueBase<T, SQSQueueOptions<T>> where T : class
     /// <summary>
     /// Validates the options against SQS limits. The SQS emulators don't enforce these limits, and checking them here fails
     /// before <see cref="QueueBase{T,TOptions}.Enqueuing"/> handlers such as duplicate detection reserve state. It runs again
-    /// after the handlers because they may change the options. The checks don't allocate.
+    /// after the handlers because they may change the options. Trace context is best effort, so a message over the
+    /// attribute limit loses trace context properties before it is rejected. The checks don't allocate for a message that fits.
     /// </summary>
     private void ValidateEntryOptions(QueueEntryOptions options)
     {
@@ -716,7 +720,10 @@ public class SQSQueue<T> : QueueBase<T, SQSQueueOptions<T>> where T : class
 
         int attributeCount = CountMessageAttributes(options);
         if (attributeCount > MaxMessageAttributes)
-            throw new QueueException($"SQS allows at most {MaxMessageAttributes} message attributes per message (including CorrelationId and TraceState), but {attributeCount} were provided.");
+            attributeCount -= TraceAttributes.Trim(options.Properties, attributeCount - MaxMessageAttributes, _logger);
+
+        if (attributeCount > MaxMessageAttributes)
+            throw new QueueException($"SQS allows at most {MaxMessageAttributes} message attributes per message (including CorrelationId), but {attributeCount} were provided.");
 
         if (!_isFifo)
             return;

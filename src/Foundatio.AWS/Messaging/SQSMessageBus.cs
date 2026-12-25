@@ -14,6 +14,7 @@ using Amazon.SimpleNotificationService.Model;
 using Amazon.SQS;
 using Amazon.SQS.Model;
 using Foundatio.AsyncEx;
+using Foundatio.AWS.Utility;
 using Foundatio.Extensions;
 using Foundatio.Serializer;
 using Microsoft.Extensions.Logging;
@@ -63,6 +64,8 @@ namespace Foundatio.Messaging;
 /// <seealso cref="SQSMessageBusOptionsBuilder"/>
 public class SQSMessageBus : MessageBusBase<SQSMessageBusOptions>
 {
+    private const int MaxMessageAttributes = 10;
+
     private readonly AsyncLock _lock = new();
     private readonly Lazy<AmazonSimpleNotificationServiceClient> _snsClient;
     private readonly Lazy<AmazonSQSClient> _sqsClient;
@@ -614,6 +617,8 @@ public class SQSMessageBus : MessageBusBase<SQSMessageBusOptions>
         return true;
     }
 
+    protected override string MessagingSystem => "aws.sns";
+
     protected override async Task PublishImplAsync(string messageType, object message, MessageOptions options, CancellationToken cancellationToken)
     {
         Type? clrMessageType = GetMappedMessageType(messageType);
@@ -677,6 +682,10 @@ public class SQSMessageBus : MessageBusBase<SQSMessageBusOptions>
                 };
             }
         }
+
+        int excessAttributeCount = publishRequest.MessageAttributes.Count - MaxMessageAttributes;
+        if (excessAttributeCount > 0)
+            TraceAttributes.Trim(publishRequest.MessageAttributes, excessAttributeCount, _logger);
 
         await _resiliencePolicy.ExecuteAsync(async _ =>
         {

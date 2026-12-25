@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Foundatio.AsyncEx;
 using Foundatio.Messaging;
 using Foundatio.Tests.Messaging;
+using Foundatio.Tests.Utility;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Xunit;
@@ -37,6 +38,8 @@ public class SQSMessageBusTests : MessageBusTestBase
         return _configuration.GetConnectionString("SQSMessageBus")
             ?? "serviceurl=http://localhost:4566;AccessKey=xxx;SecretKey=xxx";
     }
+
+    protected override string ExpectedMessagingSystem => "aws.sns";
 
     protected override IMessageBus? GetMessageBus(Func<SharedMessageBusOptions, SharedMessageBusOptions>? config = null)
     {
@@ -661,5 +664,166 @@ public class SQSMessageBusTests : MessageBusTestBase
         Assert.Contains("B1", messagesB);
         Assert.Contains("B2", messagesB);
         Assert.Contains("B3", messagesB);
+    }
+
+    [Fact]
+    public override Task PublishAsync_WithActiveActivity_WritesTraceParentPropertyAsync()
+    {
+        return base.PublishAsync_WithActiveActivity_WritesTraceParentPropertyAsync();
+    }
+
+    [Fact]
+    public override Task PublishAsync_WithActiveActivity_SetsCorrelationIdToTraceParentAsync()
+    {
+        return base.PublishAsync_WithActiveActivity_SetsCorrelationIdToTraceParentAsync();
+    }
+
+    [Fact]
+    public override Task PublishAsync_WithCallerCorrelationId_PreservesCorrelationIdAndWritesTraceParentAsync()
+    {
+        return base.PublishAsync_WithCallerCorrelationId_PreservesCorrelationIdAndWritesTraceParentAsync();
+    }
+
+    [Fact]
+    public override Task PublishAsync_WithCallerTraceParent_DoesNotOverwriteAsync()
+    {
+        return base.PublishAsync_WithCallerTraceParent_DoesNotOverwriteAsync();
+    }
+
+    [Fact]
+    public override Task PublishAsync_WithListener_CreatesProducerActivityAsync()
+    {
+        return base.PublishAsync_WithListener_CreatesProducerActivityAsync();
+    }
+
+    [Fact]
+    public override Task SubscribeAsync_WithTraceParent_ContinuesProducerTraceAsync()
+    {
+        return base.SubscribeAsync_WithTraceParent_ContinuesProducerTraceAsync();
+    }
+
+    [Fact]
+    public override Task SubscribeAsync_WithTraceParent_PassesRemoteParentToSamplerAsync()
+    {
+        return base.SubscribeAsync_WithTraceParent_PassesRemoteParentToSamplerAsync();
+    }
+
+    [Fact]
+    public override Task SubscribeAsync_WithSampledOutFlag_StillContinuesTraceAsync()
+    {
+        return base.SubscribeAsync_WithSampledOutFlag_StillContinuesTraceAsync();
+    }
+
+    [Fact]
+    public override Task SubscribeAsync_WithTraceStateAndBaggage_RoundTripsBothAsync()
+    {
+        return base.SubscribeAsync_WithTraceStateAndBaggage_RoundTripsBothAsync();
+    }
+
+    [Fact]
+    public override Task SubscribeAsync_WithLegacyCorrelationIdOnly_ContinuesTraceAsync()
+    {
+        return base.SubscribeAsync_WithLegacyCorrelationIdOnly_ContinuesTraceAsync();
+    }
+
+    [Fact]
+    public override Task SubscribeAsync_WithLegacyTraceStateKey_RestoresTraceStateAsync()
+    {
+        return base.SubscribeAsync_WithLegacyTraceStateKey_RestoresTraceStateAsync();
+    }
+
+    [Fact]
+    public override Task SubscribeAsync_WithMixedCaseTraceParentKey_ContinuesTraceAsync()
+    {
+        return base.SubscribeAsync_WithMixedCaseTraceParentKey_ContinuesTraceAsync();
+    }
+
+    [Fact]
+    public override Task SubscribeAsync_WithInvalidTraceParent_StartsNewRootAsync()
+    {
+        return base.SubscribeAsync_WithInvalidTraceParent_StartsNewRootAsync();
+    }
+
+    [Fact]
+    public override Task SubscribeAsync_WithTraceContext_DoesNotTagTraceKeysAsync()
+    {
+        return base.SubscribeAsync_WithTraceContext_DoesNotTagTraceKeysAsync();
+    }
+
+    [Fact]
+    public override Task PublishAsync_WithReusedOptions_DoesNotChangeCallerOptionsAsync()
+    {
+        return base.PublishAsync_WithReusedOptions_DoesNotChangeCallerOptionsAsync();
+    }
+
+    [Fact]
+    public override Task SubscribeAsync_WithHierarchicalCorrelationId_ContinuesTraceAsync()
+    {
+        return base.SubscribeAsync_WithHierarchicalCorrelationId_ContinuesTraceAsync();
+    }
+
+    [Fact]
+    public async Task PublishAsync_AtAttributeLimit_DropsTraceAttributesWithoutThrowingAsync()
+    {
+        // Arrange
+        using var messageBus = GetMessageBus();
+        Assert.NotNull(messageBus);
+
+        try
+        {
+            using var collector = new ActivityCollector();
+            using var producer = collector.ProducerSource.StartActivity("Producer");
+            Assert.NotNull(producer);
+            producer.TraceStateString = "vendor=value";
+            producer.AddBaggage("key1", "value1");
+            var options = new MessageOptions();
+            for (int i = 0; i < 8; i++)
+                options.Properties.Add("property" + i, "value");
+
+            // Act
+            var handled = await PublishAndHandleAsync(messageBus, options);
+
+            // Assert
+            AssertTraceParent(handled.CorrelationId, producer.TraceId);
+            Assert.Null(FindProperty(handled.Properties, "traceparent"));
+            Assert.Null(FindProperty(handled.Properties, "tracestate"));
+            Assert.Null(FindProperty(handled.Properties, "baggage"));
+            Assert.Equal(8, handled.Properties.Count);
+        }
+        finally
+        {
+            await CleanupMessageBusAsync(messageBus);
+        }
+    }
+
+    [Fact]
+    public async Task PublishAsync_WithPropertyReplacingCorrelationIdAtAttributeLimit_KeepsTraceParentAsync()
+    {
+        // Arrange
+        using var messageBus = GetMessageBus();
+        Assert.NotNull(messageBus);
+
+        try
+        {
+            using var collector = new ActivityCollector();
+            using var producer = collector.ProducerSource.StartActivity("Producer");
+            Assert.NotNull(producer);
+            var options = new MessageOptions { CorrelationId = "explicit", UniqueId = "unique" };
+            options.Properties.Add("CorrelationId", "explicit");
+            for (int i = 0; i < 6; i++)
+                options.Properties.Add("property" + i, "value");
+
+            // Act
+            var handled = await PublishAndHandleAsync(messageBus, options);
+
+            // Assert
+            Assert.Equal("explicit", handled.CorrelationId);
+            AssertTraceParent(FindProperty(handled.Properties, "traceparent"), producer.TraceId);
+            Assert.Equal(6, handled.Properties.Count(p => p.Key.StartsWith("property", StringComparison.Ordinal)));
+        }
+        finally
+        {
+            await CleanupMessageBusAsync(messageBus);
+        }
     }
 }
