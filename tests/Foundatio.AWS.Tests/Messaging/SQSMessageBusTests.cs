@@ -797,6 +797,41 @@ public class SQSMessageBusTests : MessageBusTestBase
     }
 
     [Fact]
+    public async Task PublishAsync_WithPropertiesOverAttributeLimit_DropsOnlyTraceAttributesAsync()
+    {
+        // Arrange
+        using var messageBus = GetMessageBus();
+        Assert.NotNull(messageBus);
+
+        try
+        {
+            using var collector = new ActivityCollector();
+            using var producer = collector.ProducerSource.StartActivity("Producer");
+            Assert.NotNull(producer);
+            producer.TraceStateString = "vendor=value";
+            producer.AddBaggage("key1", "value1");
+            var options = new MessageOptions();
+            for (int i = 0; i < 11; i++)
+                options.Properties.Add("property" + i, "value");
+
+            // Act
+            var handled = await PublishAndHandleAsync(messageBus, options);
+
+            // Assert
+            Assert.Null(FindProperty(handled.Properties, "traceparent"));
+            Assert.Null(FindProperty(handled.Properties, "tracestate"));
+            Assert.Null(FindProperty(handled.Properties, "baggage"));
+            // The caller's own attributes are never dropped. The emulator delivers all of them, but AWS discards a message
+            // with more than 10 attributes for subscriptions with raw message delivery.
+            Assert.Equal(11, handled.Properties.Count);
+        }
+        finally
+        {
+            await CleanupMessageBusAsync(messageBus);
+        }
+    }
+
+    [Fact]
     public async Task PublishAsync_WithPropertyReplacingCorrelationIdAtAttributeLimit_KeepsTraceParentAsync()
     {
         // Arrange
