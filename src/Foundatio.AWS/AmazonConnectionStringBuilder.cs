@@ -64,6 +64,7 @@ public abstract class AmazonConnectionStringBuilder
             AccessKey = value;
             return true;
         }
+
         if (String.Equals(key, "SecretKey", StringComparison.OrdinalIgnoreCase) ||
             String.Equals(key, "Secret Key", StringComparison.OrdinalIgnoreCase) ||
             String.Equals(key, "SecretAccessKey", StringComparison.OrdinalIgnoreCase) ||
@@ -73,6 +74,7 @@ public abstract class AmazonConnectionStringBuilder
             SecretKey = value;
             return true;
         }
+
         if (String.Equals(key, "EndPoint", StringComparison.OrdinalIgnoreCase) ||
             String.Equals(key, "End Point", StringComparison.OrdinalIgnoreCase) ||
             String.Equals(key, "Region", StringComparison.OrdinalIgnoreCase))
@@ -80,6 +82,7 @@ public abstract class AmazonConnectionStringBuilder
             Region = value;
             return true;
         }
+
         if (String.Equals(key, "Service", StringComparison.OrdinalIgnoreCase) ||
             String.Equals(key, "Service Url", StringComparison.OrdinalIgnoreCase) ||
             String.Equals(key, "ServiceUrl", StringComparison.OrdinalIgnoreCase))
@@ -87,6 +90,7 @@ public abstract class AmazonConnectionStringBuilder
             ServiceUrl = value;
             return true;
         }
+
         return false;
     }
 
