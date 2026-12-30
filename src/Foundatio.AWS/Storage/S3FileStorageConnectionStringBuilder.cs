@@ -42,11 +42,13 @@ public class S3FileStorageConnectionStringBuilder : AmazonConnectionStringBuilde
             _bucket = value;
             return true;
         }
+
         if (String.Equals(key, "UseChunkEncoding", StringComparison.OrdinalIgnoreCase))
         {
             _useChunkEncoding = value;
             return true;
         }
+
         if (String.Equals(key, "CannedACL", StringComparison.OrdinalIgnoreCase) ||
             String.Equals(key, "S3CannedACL", StringComparison.OrdinalIgnoreCase))
         {
